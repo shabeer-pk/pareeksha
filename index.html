@@ -146,10 +146,10 @@ en: {
   cancelConfirm: 'Leave this exam?', submitConfirm: 'Submit the exam?', deleteConfirm: 'Delete this lesson?',
   pickPhotoAlert: 'Choose a photo first', typeAlert: 'Select at least one question type',
   tooShortAlert: 'Add a little more text (a few sentences)',
-  fewAlert: 'Not enough sentences in this language to make questions. Add more text or change the question language.',
+  fewAlert: 'Not enough clear sentences to make questions. Retake the photo straight and in good light (one page at a time), type the text, or change the question language.',
   saveFail: 'Could not save',
   ocrLoading: 'Loading text reader...', ocrPage: (i, n) => `Reading page ${i}/${n}...`,
-  ocrProgress: p => 'Reading: ' + p + '%', ocrDone: 'Done. Correct any mistakes below.',
+  ocrProgress: p => 'Reading: ' + p + '%', ocrDone: 'Done. Check the text below and fix any mistakes. Unclear sentences are skipped in exams.',
   ocrFail: 'Could not read. Check internet, or type the text instead.',
   answerPh: 'Type your answer', shortPrompt: 'Complete the sentence below and write the full sentence:',
   yourScore: 'Your score', selfOnly: 'This exam had only self-check questions',
@@ -178,10 +178,10 @@ ml: {
   cancelConfirm: 'പരീക്ഷ ഉപേക്ഷിക്കണോ?', submitConfirm: 'പരീക്ഷ സമർപ്പിക്കണോ?', deleteConfirm: 'ഈ പാഠം ഡിലീറ്റ് ചെയ്യണോ?',
   pickPhotoAlert: 'ആദ്യം ഫോട്ടോ തിരഞ്ഞെടുക്കൂ', typeAlert: 'കുറഞ്ഞത് ഒരു തരം ചോദ്യം തിരഞ്ഞെടുക്കൂ',
   tooShortAlert: 'കുറച്ചുകൂടി എഴുത്ത് ചേർക്കൂ (കുറച്ച് വാക്യങ്ങൾ)',
-  fewAlert: 'ഈ ഭാഷയിൽ ചോദ്യങ്ങൾ ഉണ്ടാക്കാൻ വാക്യങ്ങൾ മതിയാകുന്നില്ല. എഴുത്ത് ചേർക്കൂ, അല്ലെങ്കിൽ ചോദ്യങ്ങളുടെ ഭാഷ മാറ്റൂ.',
+  fewAlert: 'വ്യക്തമായ വാക്യങ്ങൾ മതിയാകുന്നില്ല. ഫോട്ടോ നേരെയും നല്ല വെളിച്ചത്തിലും ഒരു പേജ് വീതം എടുക്കൂ, അല്ലെങ്കിൽ എഴുത്ത് ടൈപ്പ് ചെയ്യൂ, അല്ലെങ്കിൽ ചോദ്യങ്ങളുടെ ഭാഷ മാറ്റൂ.',
   saveFail: 'സേവ് ചെയ്യാൻ കഴിഞ്ഞില്ല',
   ocrLoading: 'വായിക്കാനുള്ള ഉപകരണം ലോഡ് ചെയ്യുന്നു...', ocrPage: (i, n) => `പേജ് ${i}/${n} വായിക്കുന്നു...`,
-  ocrProgress: p => 'വായിക്കുന്നു: ' + p + '%', ocrDone: 'വായിച്ചു. തെറ്റുകൾ ഉണ്ടെങ്കിൽ താഴെ തിരുത്തൂ.',
+  ocrProgress: p => 'വായിക്കുന്നു: ' + p + '%', ocrDone: 'വായിച്ചു. താഴെയുള്ള എഴുത്ത് പരിശോധിച്ച് തെറ്റുകൾ തിരുത്തൂ. വ്യക്തമല്ലാത്ത വാക്യങ്ങൾ പരീക്ഷയിൽ ഒഴിവാക്കും.',
   ocrFail: 'വായിക്കാൻ കഴിഞ്ഞില്ല. ഇന്റർനെറ്റ് പരിശോധിക്കൂ, അല്ലെങ്കിൽ എഴുത്ത് ടൈപ്പ് ചെയ്യൂ.',
   answerPh: 'ഉത്തരം എഴുതൂ', shortPrompt: 'താഴെയുള്ള വാക്യം പൂർത്തിയാക്കി മുഴുവൻ എഴുതൂ:',
   yourScore: 'നിങ്ങളുടെ സ്കോർ', selfOnly: 'ഈ പരീക്ഷയിൽ സ്വയം പരിശോധിക്കേണ്ട ചോദ്യങ്ങൾ മാത്രമേ ഉണ്ടായിരുന്നുള്ളൂ',
@@ -218,12 +218,23 @@ const WORD = /[\p{L}\p{M}\p{N}]+/gu;   // \p{M} needed for Malayalam vowel signs
 const hasML = s => /[ഀ-ൿ]/.test(s);
 const hasEN = s => /[A-Za-z]/.test(s);
 
+// Rejects OCR junk such as "hE : ~ - - i - — ~" or words with no vowels
+function looksClean(s) {
+  if (/[~=|_^<>{}\[\]—–]/.test(s)) return false;
+  const nonSpace = s.replace(/\s/g, '');
+  const letters = (nonSpace.match(/[\p{L}\p{M}]/gu) || []).length;
+  if (letters / nonSpace.length < 0.75) return false;
+  const words = s.split(' ').filter(Boolean);
+  if (words.length < 4) return false;
+  const badWord = words.some(w => w.length >= 4 && !hasML(w) && !/[aeiouyAEIOUY]/.test(w));
+  return !badWord;
+}
 function splitSentences(text) {
   const out = [];
   text.split(/\n+/).forEach(line =>
     line.split(/(?<=[.!?।])\s+/).forEach(s => {
       s = s.replace(/\s+/g, ' ').trim();
-      if (s.length >= 25 && s.length <= 220) out.push(s);
+      if (s.length >= 25 && s.length <= 220 && looksClean(s)) out.push(s);
     }));
   return out;
 }
